@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bike Date inc. — Versión 38 (Google Drive)</title>
+  <title>Bike Date inc. — Versión 40 (Google Drive)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -27,7 +27,7 @@
         <div>
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="font-bold text-lg text-slate-900 leading-tight">Bike Date inc.</h1>
-            <span class="text-xs font-medium bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">Versión 39</span>
+            <span class="text-xs font-medium bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">Versión 40</span>
           </div>
           <p class="text-xs text-slate-500">Fuente de actividades: <span id="source-label" class="font-semibold text-emerald-700">Archivos seleccionados desde Drive</span></p>
         </div>
@@ -784,31 +784,49 @@
       button.setAttribute("aria-pressed","true");
       driveStatus(which === "history-folder" ? "Carpeta de historial seleccionada." : "Carpeta de nuevas actividades seleccionada.");
     }
+    async function listAllDriveFolders(corpora) {
+      const q=encodeURIComponent("mimeType='application/vnd.google-apps.folder' and trashed=false");
+      let all=[], pageToken="";
+      do {
+        let url="https://www.googleapis.com/drive/v3/files?q="+q+"&pageSize=1000&corpora="+encodeURIComponent(corpora)+"&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=nextPageToken,files(id,name,mimeType,driveId,parents)";
+        if(pageToken) url+="&pageToken="+encodeURIComponent(pageToken);
+        const data=await driveApi(url);
+        all=all.concat(data.files||[]);
+        pageToken=data.nextPageToken||"";
+      } while(pageToken);
+      return all;
+    }
     async function loadDriveFolders() {
       if(!driveAccessToken){driveStatus("Primero conecta Google Drive.",true);return;}
       try{
-        const q=encodeURIComponent("mimeType='application/vnd.google-apps.folder' and trashed=false");
-        const data=await driveApi("https://www.googleapis.com/drive/v3/files?q="+q+"&pageSize=1000&fields=files(id,name,mimeType),nextPageToken");
-        const folders=data.files||[];
-        const history=folders.filter(f=>f.name.toLowerCase()==="bike data");
-        const fresh=folders.filter(f=>f.name.toLowerCase()==="nueva");
+        driveStatus("Buscando carpetas en Mi unidad y unidades compartidas…");
+        let folders=[];
+        for(const corpora of ["user","allDrives"]){
+          try { folders=folders.concat(await listAllDriveFolders(corpora)); }
+          catch(err) { if(corpora==="user") throw err; }
+        }
+        const unique=new Map();
+        folders.forEach(f=>unique.set(f.id,f));
+        folders=Array.from(unique.values());
+        const history=folders.filter(f=>(f.name||"").trim().toLowerCase()==="bike data");
+        const fresh=folders.filter(f=>(f.name||"").trim().toLowerCase()==="nueva");
         selectedHistoryFolderId = ""; selectedNewFolderId = "";
         const fill=(id,items,placeholder)=>{
           const container=document.getElementById(id);container.innerHTML="";
-          if(!items.length){const empty=document.createElement("span");empty.className="text-xs text-rose-700";empty.textContent="No se encontró la carpeta «"+placeholder+"»";container.appendChild(empty);return;}
+          if(!items.length){const empty=document.createElement("span");empty.className="text-xs text-rose-700";empty.textContent="No se encontró «"+placeholder+"». Comprueba si está en Mi unidad, Compartido conmigo o una unidad compartida.";container.appendChild(empty);return;}
           items.forEach(f=>{
             const b=document.createElement("button");b.type="button";
             b.className="border border-slate-300 bg-white hover:bg-slate-50 rounded-lg px-3 py-2 text-sm text-slate-800";
-            b.textContent=f.name+(items.length>1?" · "+f.id.slice(0,7):"");
+            b.textContent=f.name+(items.length>1?" · "+(f.driveId?"unidad compartida":"Mi unidad")+" · "+f.id.slice(0,7):"");
             b.setAttribute("aria-pressed","false");
             b.addEventListener("click",()=>chooseDriveFolder(id,f.id,b));
             container.appendChild(b);
           });
         };
-        fill("history-folder",history,"Selecciona «bike data»");
-        fill("new-folder",fresh,"Selecciona «nueva»");
+        fill("history-folder",history,"bike data");
+        fill("new-folder",fresh,"nueva");
         document.getElementById("google-drive-folders").classList.remove("hidden");
-        driveStatus("Carpetas encontradas: bike data ("+history.length+") · nueva ("+fresh.length+"). Pulsa el botón de cada carpeta para seleccionarla.");
+        driveStatus("Búsqueda completada: bike data ("+history.length+") · nueva ("+fresh.length+"). Pulsa el botón de cada carpeta para seleccionarla.",!history.length||!fresh.length);
       }catch(e){driveStatus(e.message,true);}
     }
     async function importSelectedDriveFolder(selectId) {
